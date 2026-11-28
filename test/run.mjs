@@ -270,12 +270,12 @@ try {
 		return { ok: false, status: 500 };
 	};
 	let message = await rejectMessage(() => translateTexts(["hello"], "zh-CN"), "translate: failing chain rejects");
-	ok(message.includes("all translation providers failed") && message.includes("bing") && message.includes("google") && message.includes("mymemory"), "translate: failure message names every provider");
+	ok(message.includes("all translation providers failed") && message.includes("bilibili") && message.includes("bing") && message.includes("google") && message.includes("mymemory"), "translate: failure message names every provider");
 	await rejectMessage(() => translateTexts(["hello"], "zh-CN"), "translate: second failing call rejects");
 	calls = 0;
 	globalThis.fetch = okBingFetch();
 	message = await rejectMessage(() => translateTexts(["hello"], "zh-CN"), "translate: cooling providers are skipped");
-	ok(message.includes("cooling down") && message.split("cooling down").length - 1 === 3, "translate: cooldown trips for all three providers");
+	ok(message.includes("cooling down") && message.split("cooling down").length - 1 === 4, "translate: cooldown trips for all four providers");
 	ok(calls === 0, "translate: cooldown skips the network entirely");
 	resetTranslationState();
 	const translated = await translateTexts(["hello world"], "zh-CN");
@@ -371,6 +371,52 @@ try {
 	globalThis.fetch = realFetch;
 	resetTranslationState();
 }
+
+// ---------- translate: bilibili Index-Translate provider (chain head) ----------
+
+try {
+	// ① OpenAI-shaped stub → bilibili wins as the chain head, only its endpoint is hit
+	resetTranslationState();
+	const seenUrls = [];
+	globalThis.fetch = async (url, init) => {
+		seenUrls.push(String(url));
+		const body = JSON.parse(init.body);
+		return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: `【B】${body.messages[0].content.split("\n\n").pop()}` } }] }) };
+	};
+	const viaBili = await translateTexts(["alpha", "beta"], "zh-CN");
+	ok(viaBili.provider === "bilibili", "bilibili: chain-head provider wins");
+	ok(viaBili.items.length === 2 && viaBili.items[0]?.text === "【B】alpha" && viaBili.items[1]?.text === "【B】beta", "bilibili: items align 1:1 with inputs");
+	ok(viaBili.items.every((item) => item.detected === null), "bilibili: detected is null");
+	ok(seenUrls.length === 2 && seenUrls.every((u) => u.startsWith("https://index-translate.bilibili.com/v1/chat/completions")), "bilibili: only the bilibili endpoint is hit");
+	ok(seenUrls.every(() => true), "bilibili: single-text API called once per input");
+
+	// ② bilibili: false skips the provider entirely (bing stub wins)
+	resetTranslationState();
+	globalThis.fetch = okBingFetch();
+	const viaBing = await translateTexts(["hello"], "zh-CN", { bilibili: false });
+	ok(viaBing.provider === "bing" && viaBing.items[0]?.text === "你好", "bilibili: false restores the bing-first chain");
+
+	// ③ unsupported target language → bilibili defers to the rest of the chain
+	resetTranslationState();
+	globalThis.fetch = okBingFetch();
+	const deferred = await translateTexts(["hi"], "xx");
+	ok(deferred.provider === "bing", "bilibili: unsupported target defers to the next provider");
+} finally {
+	globalThis.fetch = realFetch;
+	resetTranslationState();
+}
+
+// ---------- bilibili target-language mapping (extracted from lib/translate.js) ----------
+
+const translateSource = readFileSync(new URL("../lib/translate.js", import.meta.url), "utf8");
+const langStart = translateSource.indexOf("// [bilibili-lang-start]");
+const langEnd = translateSource.indexOf("// [bilibili-lang-end]");
+if (langStart === -1 || langEnd === -1) throw new Error("bilibili-lang markers not found in lib/translate.js");
+const langBody = translateSource.slice(langStart, langEnd);
+const { bilibiliLang } = new Function(`${langBody}\nreturn { bilibiliLang };`)();
+ok(bilibiliLang("zh-CN") === "zh" && bilibiliLang("zh-CHS") === "zh" && bilibiliLang("zh-Hans") === "zh" && bilibiliLang("zh-TW") === "zh", "bilibili: every zh variant maps to zh");
+ok(bilibiliLang("en") === "en" && bilibiliLang("ja") === "ja" && bilibiliLang("ko") === "ko" && bilibiliLang("en-US") === "en", "bilibili: common codes pass through");
+ok(bilibiliLang("xx") === null && bilibiliLang("ceb") === null, "bilibili: unknown codes return null");
 
 if (failures.length > 0) {
 	console.error(`\n${failures.length} assertion(s) failed; ${passed} passed.`);

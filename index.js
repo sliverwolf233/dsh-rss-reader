@@ -37,6 +37,8 @@ class RssReaderService extends TypertRemoteService {
 		autoRefreshMinutes: z.number().default(10),
 		fetchOnStart: z.boolean().default(true),
 		proxyUrl: z.string().default("http://127.0.0.1:7897"),
+		/** 翻译首选：B 站 Index-Translate 免费公共 API（国内直连、无需密钥的 35B 专用翻译模型），默认启用。 */
+		bilibiliTranslate: z.boolean().default(true),
 		/** 翻译兜底：true 时外部翻译服务全败后改用本机 DeepSeek 账号 LLM 翻译——消耗 API 额度，默认关闭。 */
 		llmFallback: z.boolean().default(false),
 		registerTools: z.boolean().default(true),
@@ -172,7 +174,7 @@ class RssReaderService extends TypertRemoteService {
 		const to = String(request?.to ?? "").trim();
 		if (!/^[a-zA-Z]{2,3}(-[A-Za-z0-9]{2,8})?$/.test(to)) throw new RemoteError("rss/translate-failed", `invalid target language: ${to}`, {});
 		try {
-			return await translateTexts(texts, to, { proxyUrl: this.hub.opts.proxyUrl, llmTranslate: shouldInjectLlm(this.config) ? buildLlmTranslate(this.ctx) : undefined });
+			return await translateTexts(texts, to, { proxyUrl: this.hub.opts.proxyUrl, bilibili: this.config?.bilibiliTranslate !== false, llmTranslate: shouldInjectLlm(this.config) ? buildLlmTranslate(this.ctx) : undefined });
 		} catch (error) {
 			throw new RemoteError("rss/translate-failed", errorMessage(error), {});
 		}
